@@ -205,6 +205,7 @@ document.addEventListener("DOMContentLoaded", function () {
     setupLoginPage();
     setupSignupPage();
     setupFaqAccordion();
+    setupSafetyPage();
 });
 
 
@@ -243,7 +244,9 @@ function setupNavbarUserSession() {
             event.preventDefault();
             var confirmLogout = confirm("Are you sure you want to log out of Sasta Safar?");
             if (confirmLogout) {
+                // Clear session data from localStorage
                 localStorage.removeItem("sastaSafarCurrentUser");
+                localStorage.removeItem("sastaSafarUserRole");
                 alert("You have logged out successfully.");
                 window.location.reload();
             }
@@ -1545,6 +1548,32 @@ function renderDriverBookingRequests() {
    SECTION 10: LOGIN PAGE FUNCTIONALITY
    ========================================================================== */
 
+// Safe helper function to retrieve registered users list from localStorage
+function getRegisteredUsers() {
+    try {
+        var rawData = localStorage.getItem("sastaSafarUsers");
+        if (!rawData) {
+            return [];
+        }
+        var parsed = JSON.parse(rawData);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        console.error("Error reading sastaSafarUsers from localStorage:", e);
+        return [];
+    }
+}
+
+// Safe helper function to persist registered users list to localStorage
+function saveRegisteredUsers(usersArray) {
+    try {
+        localStorage.setItem("sastaSafarUsers", JSON.stringify(usersArray));
+        return true;
+    } catch (e) {
+        console.error("Error saving sastaSafarUsers to localStorage:", e);
+        return false;
+    }
+}
+
 function setupLoginPage() {
     var loginForm = document.getElementById("loginForm");
     if (!loginForm) return;
@@ -1556,18 +1585,21 @@ function setupLoginPage() {
     var forgotLink = document.getElementById("forgotPasswordLink");
     var rememberCheck = document.getElementById("loginRemember");
 
+    // Populate remembered email if previously checked
     var rememberedEmail = localStorage.getItem("sastaSafarRememberedEmail");
     if (rememberedEmail && emailInput && rememberCheck) {
         emailInput.value = rememberedEmail;
         rememberCheck.checked = true;
     }
 
+    // Toggle password visibility (Show/Hide Password)
     if (showPasswordCheck && passwordInput) {
         showPasswordCheck.addEventListener("change", function () {
             passwordInput.type = showPasswordCheck.checked ? "text" : "password";
         });
     }
 
+    // Forgot password demonstration alert
     if (forgotLink) {
         forgotLink.addEventListener("click", function (e) {
             e.preventDefault();
@@ -1582,42 +1614,80 @@ function setupLoginPage() {
         });
     }
 
+    // Handle Login Form Submission with verified authentication
     loginForm.addEventListener("submit", function (e) {
         e.preventDefault();
 
         var emailValue = emailInput.value.trim();
-        var passwordValue = passwordInput.value.trim();
+        // IMPORTANT: Exact password comparison requires NOT trimming or modifying the entered password
+        var passwordValue = passwordInput.value;
 
-        if (emailValue === "" || emailValue.indexOf("@") === -1 || emailValue.indexOf(".") === -1) {
+        // 1. Validation for empty or invalid email
+        if (emailValue === "") {
+            showFormMessage(messageBox, "Please enter your email address.", "error");
+            emailInput.focus();
+            return;
+        }
+
+        if (emailValue.indexOf("@") === -1 || emailValue.indexOf(".") === -1) {
             showFormMessage(messageBox, "Please enter a valid email address.", "error");
             emailInput.focus();
             return;
         }
 
-        if (passwordValue === "" || passwordValue.length < 6) {
+        // 2. Validation for empty password
+        if (passwordValue === "") {
+            showFormMessage(messageBox, "Please enter your password.", "error");
+            passwordInput.focus();
+            return;
+        }
+
+        if (passwordValue.length < 6) {
             showFormMessage(messageBox, "Password must be at least 6 characters.", "error");
             passwordInput.focus();
             return;
         }
 
-        var usersList = JSON.parse(localStorage.getItem("sastaSafarUsers") || "[]");
+        // 3. Retrieve registered users from sastaSafarUsers safely
+        var usersList = getRegisteredUsers();
+
+        // 4. Match the entered email with the registered email (case-insensitive)
         var matchedUser = null;
         for (var i = 0; i < usersList.length; i++) {
-            if (usersList[i].email.toLowerCase() === emailValue.toLowerCase() && usersList[i].password === passwordValue) {
+            if (usersList[i] && usersList[i].email && usersList[i].email.toLowerCase() === emailValue.toLowerCase()) {
                 matchedUser = usersList[i];
                 break;
             }
         }
 
-        var userName = matchedUser ? matchedUser.name : emailValue.split("@")[0];
+        // 5. If email does not exist, display exact required message and stop
+        if (!matchedUser) {
+            showFormMessage(messageBox, "Account not found. Please sign up first.", "error");
+            emailInput.focus();
+            return;
+        }
 
+        // 6. If email exists but password is incorrect, display exact required message and stop
+        // Exact comparison ensures no false positives
+        if (matchedUser.password !== passwordValue) {
+            showFormMessage(messageBox, "Invalid password. Please enter the correct password.", "error");
+            passwordInput.focus();
+            return;
+        }
+
+        // 7. Successful Authentication:
+        // Manage "Remember me"
         if (rememberCheck && rememberCheck.checked) {
             localStorage.setItem("sastaSafarRememberedEmail", emailValue);
         } else {
             localStorage.removeItem("sastaSafarRememberedEmail");
         }
 
-        localStorage.setItem("sastaSafarCurrentUser", userName);
+        // Save sastaSafarCurrentUser ONLY after successful authentication
+        localStorage.setItem("sastaSafarCurrentUser", matchedUser.name);
+        // Save user role if available, defaulting to passenger
+        localStorage.setItem("sastaSafarUserRole", matchedUser.role || "passenger");
+
         showFormMessage(messageBox, "Login successful! Redirecting...", "success");
 
         setTimeout(function () {
@@ -1643,7 +1713,9 @@ function setupSignupPage() {
     var showPasswordCheck = document.getElementById("showSignupPassword");
     var termsCheck = document.getElementById("terms");
     var messageBox = document.getElementById("signupMessage");
+    var roleSelect = document.getElementById("role");
 
+    // Toggle password visibility for both password inputs
     if (showPasswordCheck && passwordInput && confirmInput) {
         showPasswordCheck.addEventListener("change", function () {
             var targetType = showPasswordCheck.checked ? "text" : "password";
@@ -1658,61 +1730,81 @@ function setupSignupPage() {
         var nameVal = nameInput.value.trim();
         var emailVal = emailInput.value.trim();
         var phoneVal = phoneInput.value.trim();
+        // Do NOT trim passwords so exact character sequence is preserved
         var passwordVal = passwordInput.value;
         var confirmVal = confirmInput.value;
+        var roleVal = roleSelect ? roleSelect.value : "passenger";
 
-        if (nameVal.length < 3) {
+        // Full name check
+        if (nameVal === "" || nameVal.length < 3) {
             showFormMessage(messageBox, "Please enter your full name (at least 3 characters).", "error");
             nameInput.focus();
             return;
         }
 
-        if (emailVal.indexOf("@") === -1 || emailVal.indexOf(".") === -1) {
+        // Email validation
+        if (emailVal === "" || emailVal.indexOf("@") === -1 || emailVal.indexOf(".") === -1) {
             showFormMessage(messageBox, "Please enter a valid email address.", "error");
             emailInput.focus();
             return;
         }
 
+        // 10-digit Indian phone number validation
         if (phoneVal.length !== 10 || isNaN(phoneVal)) {
             showFormMessage(messageBox, "Please enter a valid 10-digit phone number.", "error");
             phoneInput.focus();
             return;
         }
 
+        // Password minimum length check
         if (passwordVal.length < 6) {
             showFormMessage(messageBox, "Password must be at least 6 characters long.", "error");
             passwordInput.focus();
             return;
         }
 
+        // Password confirmation comparison
         if (passwordVal !== confirmVal) {
             showFormMessage(messageBox, "Passwords do not match.", "error");
             confirmInput.focus();
             return;
         }
 
+        // Terms and conditions acceptance check
         if (!termsCheck.checked) {
             showFormMessage(messageBox, "You must agree to the Terms & Conditions.", "error");
             return;
         }
 
-        var existingUsers = JSON.parse(localStorage.getItem("sastaSafarUsers") || "[]");
+        // Safe retrieval of registered users list
+        var existingUsers = getRegisteredUsers();
+
+        // Check for duplicate email registration (case-insensitive)
         for (var i = 0; i < existingUsers.length; i++) {
-            if (existingUsers[i].email.toLowerCase() === emailVal.toLowerCase()) {
+            if (existingUsers[i] && existingUsers[i].email && existingUsers[i].email.toLowerCase() === emailVal.toLowerCase()) {
                 showFormMessage(messageBox, "This email is already registered. Please login.", "error");
+                emailInput.focus();
                 return;
             }
         }
 
+        // Construct new user record
         var newUser = {
             name: nameVal,
             email: emailVal,
             phone: phoneVal,
-            password: passwordVal
+            password: passwordVal,
+            role: roleVal || "passenger"
         };
 
+        // Add new user to array and save to localStorage
         existingUsers.push(newUser);
-        localStorage.setItem("sastaSafarUsers", JSON.stringify(existingUsers));
+        var isSaved = saveRegisteredUsers(existingUsers);
+
+        if (!isSaved) {
+            showFormMessage(messageBox, "Unable to save account to browser storage. Please check permissions.", "error");
+            return;
+        }
 
         showFormMessage(messageBox, "Account created successfully! Redirecting to login...", "success");
 
@@ -1760,3 +1852,1027 @@ function showFormMessage(messageBoxElement, messageText, messageType) {
     messageBoxElement.className = "message-box " + messageType;
     messageBoxElement.style.display = "block";
 }
+
+// Utility helper to safely copy text to the system clipboard
+function copySafetyTextToClipboard(textToCopy, onSuccessCallback, onErrorCallback) {
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(textToCopy)
+            .then(function () {
+                if (onSuccessCallback) onSuccessCallback();
+            })
+            .catch(function (err) {
+                console.warn("Clipboard API failed, trying fallback:", err);
+                fallbackClipboardCopy(textToCopy, onSuccessCallback, onErrorCallback);
+            });
+    } else {
+        fallbackClipboardCopy(textToCopy, onSuccessCallback, onErrorCallback);
+    }
+}
+
+// Traditional textarea fallback for copying text across all browsers
+function fallbackClipboardCopy(text, onSuccessCallback, onErrorCallback) {
+    try {
+        var textArea = document.createElement("textarea");
+        textArea.value = text;
+        textArea.style.position = "fixed";
+        textArea.style.top = "-9999px";
+        textArea.style.left = "-9999px";
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        var successful = document.execCommand("copy");
+        document.body.removeChild(textArea);
+        if (successful && onSuccessCallback) {
+            onSuccessCallback();
+        } else if (!successful && onErrorCallback) {
+            onErrorCallback();
+        }
+    } catch (err) {
+        console.error("Fallback clipboard error:", err);
+        if (onErrorCallback) onErrorCallback();
+    }
+}
+
+
+/* ==========================================================================
+   SECTION 14: SAFETY & SECURITY SYSTEM (PASSENGER & DRIVER TOOLS)
+   ========================================================================== */
+
+function setupSafetyPage() {
+    var passengerPane = document.getElementById("passengerSafetyPane");
+    var driverPane = document.getElementById("driverSafetyPane");
+    if (!passengerPane || !driverPane) return; // Exit cleanly if not on safety.html
+
+    console.log("Sasta Safar Safety & Security Module Initialized.");
+
+    /* ----------------------------------------------------------------------
+       1. Role Tab Navigation (Passenger vs Driver Hub)
+       ---------------------------------------------------------------------- */
+    var tabPassengerBtn = document.getElementById("tabPassengerSafetyBtn");
+    var tabDriverBtn = document.getElementById("tabDriverSafetyBtn");
+
+    function switchSafetyTab(targetRole) {
+        if (targetRole === "driver") {
+            tabDriverBtn.classList.add("active");
+            tabPassengerBtn.classList.remove("active");
+            driverPane.classList.add("active");
+            passengerPane.classList.remove("active");
+        } else {
+            tabPassengerBtn.classList.add("active");
+            tabDriverBtn.classList.remove("active");
+            passengerPane.classList.add("active");
+            driverPane.classList.remove("active");
+        }
+    }
+
+    if (tabPassengerBtn && tabDriverBtn) {
+        tabPassengerBtn.addEventListener("click", function () {
+            switchSafetyTab("passenger");
+        });
+
+        tabDriverBtn.addEventListener("click", function () {
+            switchSafetyTab("driver");
+        });
+
+        // Auto-select tab based on logged-in user's role if available
+        var userRole = localStorage.getItem("sastaSafarUserRole");
+        if (userRole === "driver") {
+            switchSafetyTab("driver");
+        } else {
+            switchSafetyTab("passenger");
+        }
+    }
+
+
+    /* ----------------------------------------------------------------------
+       2. SOS Confirmation Modal Logic (India Emergency Helpline 112)
+       ---------------------------------------------------------------------- */
+    var sosModal = document.getElementById("sosModalOverlay");
+    var cancelSosBtn = document.getElementById("cancelSosModalBtn");
+    var confirmSosBtn = document.getElementById("confirmSosModalBtn");
+    var activeSosTarget = null; // Tracks "passenger" or "driver"
+
+    var passengerSosBtn = document.getElementById("passengerSosBtn");
+    var driverSosBtn = document.getElementById("driverSosBtn");
+    var passengerSosActivePanel = document.getElementById("passengerSosActivePanel");
+    var driverSosActivePanel = document.getElementById("driverSosActivePanel");
+    var closePassengerSosPanel = document.getElementById("closePassengerSosPanel");
+    var closeDriverSosPanel = document.getElementById("closeDriverSosPanel");
+
+    // Open confirmation dialog before activating SOS
+    if (passengerSosBtn) {
+        passengerSosBtn.addEventListener("click", function () {
+            activeSosTarget = "passenger";
+            if (sosModal) sosModal.classList.remove("hidden");
+        });
+    }
+
+    if (driverSosBtn) {
+        driverSosBtn.addEventListener("click", function () {
+            activeSosTarget = "driver";
+            if (sosModal) sosModal.classList.remove("hidden");
+        });
+    }
+
+    // Dismiss modal on Cancel
+    if (cancelSosBtn) {
+        cancelSosBtn.addEventListener("click", function () {
+            if (sosModal) sosModal.classList.add("hidden");
+            activeSosTarget = null;
+        });
+    }
+
+    // Confirm Emergency SOS activation
+    if (confirmSosBtn) {
+        confirmSosBtn.addEventListener("click", function () {
+            if (sosModal) sosModal.classList.add("hidden");
+
+            if (activeSosTarget === "passenger" && passengerSosActivePanel) {
+                passengerSosActivePanel.classList.remove("hidden");
+                // Scroll down smoothly to emergency actions if supported
+                if (typeof passengerSosActivePanel.scrollIntoView === "function") {
+                    passengerSosActivePanel.scrollIntoView({ behavior: "smooth", block: "center" });
+                }
+            } else if (activeSosTarget === "driver" && driverSosActivePanel) {
+                driverSosActivePanel.classList.remove("hidden");
+                if (typeof driverSosActivePanel.scrollIntoView === "function") {
+                    driverSosActivePanel.scrollIntoView({ behavior: "smooth", block: "center" });
+                }
+            }
+            activeSosTarget = null;
+        });
+    }
+
+    // Close active emergency panels
+    if (closePassengerSosPanel && passengerSosActivePanel) {
+        closePassengerSosPanel.addEventListener("click", function () {
+            passengerSosActivePanel.classList.add("hidden");
+        });
+    }
+
+    if (closeDriverSosPanel && driverSosActivePanel) {
+        closeDriverSosPanel.addEventListener("click", function () {
+            driverSosActivePanel.classList.add("hidden");
+        });
+    }
+
+
+    /* ----------------------------------------------------------------------
+       3. Passenger Emergency Contact Management (Local Storage)
+       ---------------------------------------------------------------------- */
+    var pContactForm = document.getElementById("passengerContactForm");
+    var pContactNameInput = document.getElementById("pContactName");
+    var pContactPhoneInput = document.getElementById("pContactPhone");
+    var pContactRelationSelect = document.getElementById("pContactRelation");
+    var pSavedContactBox = document.getElementById("pSavedContactBox");
+    var pSavedName = document.getElementById("pSavedName");
+    var pSavedRelation = document.getElementById("pSavedRelation");
+    var pSavedPhone = document.getElementById("pSavedPhone");
+    var pCallSavedBtn = document.getElementById("pCallSavedBtn");
+    var pEditContactBtn = document.getElementById("pEditContactBtn");
+    var pContactMessage = document.getElementById("pContactMessage");
+    var pSosContactLink = document.getElementById("pSosContactLink");
+
+    function loadPassengerEmergencyContact() {
+        try {
+            var raw = localStorage.getItem("sastaSafarPassengerContact");
+            if (!raw) {
+                if (pSavedContactBox) pSavedContactBox.classList.add("hidden");
+                if (pContactForm) pContactForm.style.display = "block";
+                if (pSosContactLink) pSosContactLink.classList.add("hidden");
+                return;
+            }
+
+            var contact = JSON.parse(raw);
+            if (contact && contact.name && contact.phone) {
+                if (pSavedName) pSavedName.textContent = contact.name;
+                if (pSavedRelation) pSavedRelation.textContent = contact.relation || "Contact";
+                if (pSavedPhone) pSavedPhone.textContent = "📱 +91 " + contact.phone;
+                if (pCallSavedBtn) pCallSavedBtn.href = "tel:" + contact.phone;
+
+                if (pSavedContactBox) pSavedContactBox.classList.remove("hidden");
+                if (pContactForm) pContactForm.style.display = "none";
+
+                // Also connect to Passenger SOS active panel
+                if (pSosContactLink) {
+                    pSosContactLink.href = "tel:" + contact.phone;
+                    pSosContactLink.textContent = "📞 Call Saved Contact (" + contact.name + ")";
+                    pSosContactLink.classList.remove("hidden");
+                }
+            }
+        } catch (e) {
+            console.error("Error reading passenger emergency contact:", e);
+        }
+    }
+
+    if (pContactForm) {
+        pContactForm.addEventListener("submit", function (e) {
+            e.preventDefault();
+            var nameVal = pContactNameInput.value.trim();
+            var phoneVal = pContactPhoneInput.value.trim();
+            var relationVal = pContactRelationSelect.value;
+
+            if (nameVal.length < 2) {
+                pContactMessage.textContent = "Please enter a valid contact name.";
+                pContactMessage.className = "feedback-msg error";
+                return;
+            }
+
+            if (phoneVal.length !== 10 || isNaN(phoneVal)) {
+                pContactMessage.textContent = "Please enter a valid 10-digit mobile number.";
+                pContactMessage.className = "feedback-msg error";
+                return;
+            }
+
+            var contactObj = {
+                name: nameVal,
+                phone: phoneVal,
+                relation: relationVal
+            };
+
+            localStorage.setItem("sastaSafarPassengerContact", JSON.stringify(contactObj));
+
+            pContactMessage.textContent = "Emergency contact saved successfully!";
+            pContactMessage.className = "feedback-msg success";
+
+            setTimeout(function () {
+                pContactMessage.style.display = "none";
+                loadPassengerEmergencyContact();
+            }, 1000);
+        });
+    }
+
+    if (pEditContactBtn && pContactForm) {
+        pEditContactBtn.addEventListener("click", function () {
+            try {
+                var raw = localStorage.getItem("sastaSafarPassengerContact");
+                if (raw) {
+                    var c = JSON.parse(raw);
+                    if (pContactNameInput) pContactNameInput.value = c.name || "";
+                    if (pContactPhoneInput) pContactPhoneInput.value = c.phone || "";
+                    if (pContactRelationSelect) pContactRelationSelect.value = c.relation || "Parent";
+                }
+            } catch (err) {}
+            if (pSavedContactBox) pSavedContactBox.classList.add("hidden");
+            pContactForm.style.display = "block";
+        });
+    }
+
+    loadPassengerEmergencyContact();
+
+
+    /* ----------------------------------------------------------------------
+       4. Driver Emergency Contact Management (Local Storage)
+       ---------------------------------------------------------------------- */
+    var dContactForm = document.getElementById("driverContactForm");
+    var dContactNameInput = document.getElementById("dContactName");
+    var dContactPhoneInput = document.getElementById("dContactPhone");
+    var dContactRelationSelect = document.getElementById("dContactRelation");
+    var dSavedContactBox = document.getElementById("dSavedContactBox");
+    var dSavedName = document.getElementById("dSavedName");
+    var dSavedRelation = document.getElementById("dSavedRelation");
+    var dSavedPhone = document.getElementById("dSavedPhone");
+    var dCallSavedBtn = document.getElementById("dCallSavedBtn");
+    var dEditContactBtn = document.getElementById("dEditContactBtn");
+    var dContactMessage = document.getElementById("dContactMessage");
+    var dSosContactLink = document.getElementById("dSosContactLink");
+    var sosDContactText = document.getElementById("sosDContactText");
+
+    function loadDriverEmergencyContact() {
+        try {
+            var raw = localStorage.getItem("sastaSafarDriverContact");
+            if (!raw) {
+                if (dSavedContactBox) dSavedContactBox.classList.add("hidden");
+                if (dContactForm) dContactForm.style.display = "block";
+                if (dSosContactLink) dSosContactLink.classList.add("hidden");
+                if (sosDContactText) sosDContactText.textContent = "Not saved yet";
+                return;
+            }
+
+            var contact = JSON.parse(raw);
+            if (contact && contact.name && contact.phone) {
+                if (dSavedName) dSavedName.textContent = contact.name;
+                if (dSavedRelation) dSavedRelation.textContent = contact.relation || "Contact";
+                if (dSavedPhone) dSavedPhone.textContent = "📱 +91 " + contact.phone;
+                if (dCallSavedBtn) dCallSavedBtn.href = "tel:" + contact.phone;
+
+                if (dSavedContactBox) dSavedContactBox.classList.remove("hidden");
+                if (dContactForm) dContactForm.style.display = "none";
+
+                if (dSosContactLink) {
+                    dSosContactLink.href = "tel:" + contact.phone;
+                    dSosContactLink.textContent = "📞 Call Saved Contact (" + contact.name + ")";
+                    dSosContactLink.classList.remove("hidden");
+                }
+
+                if (sosDContactText) {
+                    sosDContactText.textContent = contact.name + " (" + contact.phone + ")";
+                }
+            }
+        } catch (e) {
+            console.error("Error reading driver emergency contact:", e);
+        }
+    }
+
+    if (dContactForm) {
+        dContactForm.addEventListener("submit", function (e) {
+            e.preventDefault();
+            var nameVal = dContactNameInput.value.trim();
+            var phoneVal = dContactPhoneInput.value.trim();
+            var relationVal = dContactRelationSelect.value;
+
+            if (nameVal.length < 2) {
+                dContactMessage.textContent = "Please enter a valid contact name.";
+                dContactMessage.className = "feedback-msg error";
+                return;
+            }
+
+            if (phoneVal.length !== 10 || isNaN(phoneVal)) {
+                dContactMessage.textContent = "Please enter a valid 10-digit mobile number.";
+                dContactMessage.className = "feedback-msg error";
+                return;
+            }
+
+            var contactObj = {
+                name: nameVal,
+                phone: phoneVal,
+                relation: relationVal
+            };
+
+            localStorage.setItem("sastaSafarDriverContact", JSON.stringify(contactObj));
+
+            dContactMessage.textContent = "Driver emergency contact saved successfully!";
+            dContactMessage.className = "feedback-msg success";
+
+            setTimeout(function () {
+                dContactMessage.style.display = "none";
+                loadDriverEmergencyContact();
+            }, 1000);
+        });
+    }
+
+    if (dEditContactBtn && dContactForm) {
+        dEditContactBtn.addEventListener("click", function () {
+            try {
+                var raw = localStorage.getItem("sastaSafarDriverContact");
+                if (raw) {
+                    var c = JSON.parse(raw);
+                    if (dContactNameInput) dContactNameInput.value = c.name || "";
+                    if (dContactPhoneInput) dContactPhoneInput.value = c.phone || "";
+                    if (dContactRelationSelect) dContactRelationSelect.value = c.relation || "Spouse / Partner";
+                }
+            } catch (err) {}
+            if (dSavedContactBox) dSavedContactBox.classList.add("hidden");
+            dContactForm.style.display = "block";
+        });
+    }
+
+    loadDriverEmergencyContact();
+
+
+    /* ----------------------------------------------------------------------
+       5. Passenger Trip Details & Sharing (Web Share API + Clipboard Fallback)
+       ---------------------------------------------------------------------- */
+    var pShareTripSelect = document.getElementById("pShareTripSelect");
+    var pPreviewRoute = document.getElementById("pPreviewRoute");
+    var pPreviewDriver = document.getElementById("pPreviewDriver");
+    var pPreviewVehicle = document.getElementById("pPreviewVehicle");
+    var pPreviewTime = document.getElementById("pPreviewTime");
+    var pShareTripBtn = document.getElementById("pShareTripBtn");
+    var pCopyTripBtn = document.getElementById("pCopyTripBtn");
+    var pShareFeedback = document.getElementById("pShareFeedback");
+
+    // Driver card elements
+    var pDriverCardName = document.getElementById("pDriverCardName");
+    var pDriverCardPhone = document.getElementById("pDriverCardPhone");
+    var pDriverCardVehicle = document.getElementById("pDriverCardVehicle");
+    var pDriverCardPlate = document.getElementById("pDriverCardPlate");
+
+    // Quick SOS ride details
+    var sosPName = document.getElementById("sosPName");
+    var sosPDriver = document.getElementById("sosPDriver");
+    var sosPVehicle = document.getElementById("sosPVehicle");
+    var sosPRoute = document.getElementById("sosPRoute");
+
+    // Pre-fill logged-in passenger name
+    var currentUser = localStorage.getItem("sastaSafarCurrentUser");
+    if (sosPName) {
+        sosPName.textContent = currentUser || "Guest Passenger";
+    }
+
+    // Default sample trips for quick demo testing if no bookings exist
+    var passengerTripsList = [
+        {
+            id: "default_1",
+            driver: "Rahul Sharma",
+            phone: "9876543210",
+            carCompany: "Maruti Suzuki",
+            carModel: "Swift",
+            vehicleNo: "UP 75 AB 1234",
+            from: "Etawah",
+            to: "Delhi",
+            date: "01 Nov 2026",
+            time: "06:00 AM"
+        },
+        {
+            id: "default_2",
+            driver: "Amit Verma",
+            phone: "9812345678",
+            carCompany: "Hyundai",
+            carModel: "Creta",
+            vehicleNo: "UP 80 CD 5678",
+            from: "Agra",
+            to: "Lucknow",
+            date: "02 Nov 2026",
+            time: "08:30 AM"
+        }
+    ];
+
+    // Read real user bookings from localStorage if available
+    try {
+        var userBookings = JSON.parse(localStorage.getItem("sastaSafarBookings") || "[]");
+        if (Array.isArray(userBookings) && userBookings.length > 0) {
+            for (var b = 0; b < userBookings.length; b++) {
+                var bk = userBookings[b];
+                passengerTripsList.unshift({
+                    id: bk.id,
+                    driver: bk.driverName || "Driver",
+                    phone: bk.driverPhone || "9876543210",
+                    carCompany: bk.carCompany || "Car",
+                    carModel: bk.carModel || "Model",
+                    vehicleNo: bk.vehicleNumber || "UP 75 XX 0000",
+                    from: bk.from || "Start",
+                    to: bk.to || "Destination",
+                    date: bk.date || "Upcoming Date",
+                    time: bk.time || "08:00 AM"
+                });
+            }
+        }
+    } catch (e) {
+        console.error("Error reading bookings for safety page:", e);
+    }
+
+    // Populate passenger trip dropdown
+    if (pShareTripSelect) {
+        pShareTripSelect.innerHTML = "";
+        for (var i = 0; i < passengerTripsList.length; i++) {
+            var item = passengerTripsList[i];
+            var opt = document.createElement("option");
+            opt.value = i;
+            opt.textContent = item.from + " to " + item.to + " (Driver: " + item.driver + " - " + item.date + ")";
+            pShareTripSelect.appendChild(opt);
+        }
+
+        function updatePassengerTripPreview(index) {
+            var selectedTrip = passengerTripsList[index];
+            if (!selectedTrip) return;
+
+            var routeText = selectedTrip.from + " \u2192 " + selectedTrip.to;
+            var vehicleText = selectedTrip.carCompany + " " + selectedTrip.carModel + " (" + selectedTrip.vehicleNo + ")";
+            var timeText = selectedTrip.date + " at " + selectedTrip.time;
+
+            if (pPreviewRoute) pPreviewRoute.textContent = routeText;
+            if (pPreviewDriver) pPreviewDriver.textContent = selectedTrip.driver;
+            if (pPreviewVehicle) pPreviewVehicle.textContent = vehicleText;
+            if (pPreviewTime) pPreviewTime.textContent = timeText;
+
+            // Update driver info card
+            if (pDriverCardName) pDriverCardName.textContent = selectedTrip.driver;
+            if (pDriverCardPhone) pDriverCardPhone.textContent = "📱 +91 " + selectedTrip.phone;
+            if (pDriverCardVehicle) pDriverCardVehicle.textContent = selectedTrip.carCompany + " " + selectedTrip.carModel;
+            if (pDriverCardPlate) pDriverCardPlate.textContent = selectedTrip.vehicleNo;
+
+            // Update SOS quick details
+            if (sosPDriver) sosPDriver.textContent = selectedTrip.driver;
+            if (sosPVehicle) sosPVehicle.textContent = vehicleText;
+            if (sosPRoute) sosPRoute.textContent = routeText;
+        }
+
+        pShareTripSelect.addEventListener("change", function () {
+            updatePassengerTripPreview(parseInt(this.value, 10));
+        });
+
+        // Initialize with first trip
+        updatePassengerTripPreview(0);
+    }
+
+    // Generate formatted passenger trip text
+    function getPassengerShareText() {
+        var idx = pShareTripSelect ? parseInt(pShareTripSelect.value, 10) : 0;
+        var trip = passengerTripsList[idx] || passengerTripsList[0];
+        var passengerName = currentUser || "Passenger";
+
+        return "🚗 Sasta Safar Trip Details\n" +
+            "Passenger: " + passengerName + "\n" +
+            "Driver: " + trip.driver + " (Phone: +91 " + trip.phone + ")\n" +
+            "Vehicle: " + trip.carCompany + " " + trip.carModel + " [Plate: " + trip.vehicleNo + "]\n" +
+            "Route: " + trip.from + " to " + trip.to + "\n" +
+            "Date & Time: " + trip.date + " at " + trip.time + "\n" +
+            "Shared via Sasta Safar Safety & Security Hub.";
+    }
+
+    // Share via Web Share API
+    if (pShareTripBtn) {
+        pShareTripBtn.addEventListener("click", function () {
+            var text = getPassengerShareText();
+            if (navigator.share) {
+                navigator.share({
+                    title: "Sasta Safar Trip Details",
+                    text: text
+                }).catch(function (err) {
+                    console.log("Web Share cancelled or not completed:", err);
+                });
+            } else {
+                // Fallback to clipboard copy
+                copySafetyTextToClipboard(text, function () {
+                    pShareFeedback.textContent = "Web Share API not supported on this browser. Trip details copied to clipboard!";
+                    pShareFeedback.className = "feedback-msg success";
+                    setTimeout(function () { pShareFeedback.style.display = "none"; }, 3000);
+                });
+            }
+        });
+    }
+
+    // Copy to clipboard fallback button
+    if (pCopyTripBtn) {
+        pCopyTripBtn.addEventListener("click", function () {
+            var text = getPassengerShareText();
+            copySafetyTextToClipboard(text, function () {
+                pShareFeedback.textContent = "Trip details copied to clipboard! You can paste it into WhatsApp or SMS.";
+                pShareFeedback.className = "feedback-msg success";
+                setTimeout(function () { pShareFeedback.style.display = "none"; }, 3000);
+            }, function () {
+                pShareFeedback.textContent = "Failed to copy. Please select text manually.";
+                pShareFeedback.className = "feedback-msg error";
+            });
+        });
+    }
+
+
+    /* ----------------------------------------------------------------------
+       6. Driver Trip Route Sharing (Web Share API + Clipboard Fallback)
+       ---------------------------------------------------------------------- */
+    var dShareTripSelect = document.getElementById("dShareTripSelect");
+    var dPreviewRoute = document.getElementById("dPreviewRoute");
+    var dPreviewVehicle = document.getElementById("dPreviewVehicle");
+    var dPreviewDate = document.getElementById("dPreviewDate");
+    var dPreviewTime = document.getElementById("dPreviewTime");
+    var dShareTripBtn = document.getElementById("dShareTripBtn");
+    var dCopyTripBtn = document.getElementById("dCopyTripBtn");
+    var dShareFeedback = document.getElementById("dShareFeedback");
+    var sosDName = document.getElementById("sosDName");
+
+    if (sosDName) {
+        sosDName.textContent = currentUser || "Registered Driver";
+    }
+
+    var driverTripsList = [
+        {
+            routeFrom: "Etawah",
+            routeTo: "Delhi",
+            vehicleNo: "UP 75 AB 1234",
+            date: "01 Nov 2026",
+            time: "06:00 AM"
+        },
+        {
+            routeFrom: "Agra",
+            routeTo: "Lucknow",
+            vehicleNo: "UP 80 CD 5678",
+            date: "02 Nov 2026",
+            time: "08:30 AM"
+        }
+    ];
+
+    // Load any custom trips created by driver from localStorage
+    try {
+        var customTrips = JSON.parse(localStorage.getItem("sastaSafarCustomTrips") || "[]");
+        if (Array.isArray(customTrips) && customTrips.length > 0) {
+            for (var c = 0; c < customTrips.length; c++) {
+                var ct = customTrips[c];
+                driverTripsList.unshift({
+                    routeFrom: ct.from,
+                    routeTo: ct.to,
+                    vehicleNo: ct.vehicleNo || "UP 75 XX 0000",
+                    date: ct.date,
+                    time: ct.time
+                });
+            }
+        }
+    } catch (e) {
+        console.error("Error reading custom trips:", e);
+    }
+
+    if (dShareTripSelect) {
+        dShareTripSelect.innerHTML = "";
+        for (var d = 0; d < driverTripsList.length; d++) {
+            var dt = driverTripsList[d];
+            var dOpt = document.createElement("option");
+            dOpt.value = d;
+            dOpt.textContent = dt.routeFrom + " to " + dt.routeTo + " (" + dt.date + " - " + dt.vehicleNo + ")";
+            dShareTripSelect.appendChild(dOpt);
+        }
+
+        function updateDriverTripPreview(idx) {
+            var sel = driverTripsList[idx];
+            if (!sel) return;
+            if (dPreviewRoute) dPreviewRoute.textContent = sel.routeFrom + " \u2192 " + sel.routeTo;
+            if (dPreviewVehicle) dPreviewVehicle.textContent = sel.vehicleNo;
+            if (dPreviewDate) dPreviewDate.textContent = sel.date;
+            if (dPreviewTime) dPreviewTime.textContent = sel.time;
+        }
+
+        dShareTripSelect.addEventListener("change", function () {
+            updateDriverTripPreview(parseInt(this.value, 10));
+        });
+
+        updateDriverTripPreview(0);
+    }
+
+    function getDriverShareText() {
+        var idx = dShareTripSelect ? parseInt(dShareTripSelect.value, 10) : 0;
+        var trip = driverTripsList[idx] || driverTripsList[0];
+        var driverName = currentUser || "Driver";
+
+        return "🚗 Sasta Safar Driver Travel Schedule\n" +
+            "Driver: " + driverName + "\n" +
+            "Vehicle Registration: " + trip.vehicleNo + "\n" +
+            "Planned Route: " + trip.routeFrom + " to " + trip.routeTo + "\n" +
+            "Travel Date: " + trip.date + " at " + trip.time + "\n" +
+            "Notice: Static route sharing (Demo - No live GPS tracking).\n" +
+            "Shared via Sasta Safar Safety & Security Hub.";
+    }
+
+    if (dShareTripBtn) {
+        dShareTripBtn.addEventListener("click", function () {
+            var text = getDriverShareText();
+            if (navigator.share) {
+                navigator.share({
+                    title: "Sasta Safar Driver Trip Schedule",
+                    text: text
+                }).catch(function (err) {
+                    console.log("Web Share cancelled:", err);
+                });
+            } else {
+                copySafetyTextToClipboard(text, function () {
+                    dShareFeedback.textContent = "Web Share API not supported on this browser. Trip schedule copied to clipboard!";
+                    dShareFeedback.className = "feedback-msg success";
+                    setTimeout(function () { dShareFeedback.style.display = "none"; }, 3000);
+                });
+            }
+        });
+    }
+
+    if (dCopyTripBtn) {
+        dCopyTripBtn.addEventListener("click", function () {
+            var text = getDriverShareText();
+            copySafetyTextToClipboard(text, function () {
+                dShareFeedback.textContent = "Driver trip details copied to clipboard! You can paste in WhatsApp or SMS.";
+                dShareFeedback.className = "feedback-msg success";
+                setTimeout(function () { dShareFeedback.style.display = "none"; }, 3000);
+            }, function () {
+                dShareFeedback.textContent = "Failed to copy. Please select text manually.";
+                dShareFeedback.className = "feedback-msg error";
+            });
+        });
+    }
+
+
+    /* ----------------------------------------------------------------------
+       7. Vehicle Safety Pre-Trip Checklist (Driver Checklist)
+       ---------------------------------------------------------------------- */
+    var checklistCheckboxes = document.querySelectorAll(".checklist-checkbox");
+    var checklistStatusText = document.getElementById("checklistStatusText");
+    var checklistBadge = document.getElementById("checklistBadge");
+    var checklistProgressBar = document.getElementById("checklistProgressBar");
+    var resetChecklistBtn = document.getElementById("resetChecklistBtn");
+
+    function loadDriverChecklist() {
+        try {
+            var savedStates = JSON.parse(localStorage.getItem("sastaSafarDriverChecklist") || "[]");
+            var completedCount = 0;
+
+            for (var k = 0; k < checklistCheckboxes.length; k++) {
+                var isChecked = !!savedStates[k];
+                checklistCheckboxes[k].checked = isChecked;
+                var parentLabel = checklistCheckboxes[k].closest(".check-item");
+                if (parentLabel) {
+                    if (isChecked) {
+                        parentLabel.classList.add("completed");
+                    } else {
+                        parentLabel.classList.remove("completed");
+                    }
+                }
+                if (isChecked) completedCount++;
+            }
+
+            updateChecklistUI(completedCount);
+        } catch (e) {
+            console.error("Error reading driver checklist:", e);
+        }
+    }
+
+    function updateChecklistUI(completedCount) {
+        var total = checklistCheckboxes.length || 6;
+        var percentage = Math.round((completedCount / total) * 100);
+
+        if (checklistStatusText) {
+            checklistStatusText.textContent = "Checklist: " + completedCount + " of " + total + " items completed";
+        }
+
+        if (checklistProgressBar) {
+            checklistProgressBar.style.width = percentage + "%";
+            if (completedCount === total) {
+                checklistProgressBar.classList.add("all-checked");
+            } else {
+                checklistProgressBar.classList.remove("all-checked");
+            }
+        }
+
+        if (checklistBadge) {
+            if (completedCount === total) {
+                checklistBadge.textContent = "Ready for Safe Journey";
+                checklistBadge.className = "badge-complete";
+            } else {
+                checklistBadge.textContent = "Incomplete (" + (total - completedCount) + " left)";
+                checklistBadge.className = "badge-incomplete";
+            }
+        }
+    }
+
+    function saveDriverChecklist() {
+        var states = [];
+        var completedCount = 0;
+        for (var m = 0; m < checklistCheckboxes.length; m++) {
+            var checked = checklistCheckboxes[m].checked;
+            states.push(checked);
+            var parentLabel = checklistCheckboxes[m].closest(".check-item");
+            if (parentLabel) {
+                if (checked) {
+                    parentLabel.classList.add("completed");
+                } else {
+                    parentLabel.classList.remove("completed");
+                }
+            }
+            if (checked) completedCount++;
+        }
+        localStorage.setItem("sastaSafarDriverChecklist", JSON.stringify(states));
+        updateChecklistUI(completedCount);
+    }
+
+    if (checklistCheckboxes && checklistCheckboxes.length > 0) {
+        for (var n = 0; n < checklistCheckboxes.length; n++) {
+            checklistCheckboxes[n].addEventListener("change", function () {
+                saveDriverChecklist();
+            });
+        }
+    }
+
+    if (resetChecklistBtn) {
+        resetChecklistBtn.addEventListener("click", function () {
+            if (confirm("Reset vehicle safety checklist for a new trip?")) {
+                localStorage.removeItem("sastaSafarDriverChecklist");
+                loadDriverChecklist();
+            }
+        });
+    }
+
+    loadDriverChecklist();
+
+
+    /* ----------------------------------------------------------------------
+       8. Confirmed Passenger Information Display (Driver View)
+       ---------------------------------------------------------------------- */
+    var driverPassengerList = document.getElementById("driverPassengerList");
+
+    function renderDriverPassengerList() {
+        if (!driverPassengerList) return;
+        driverPassengerList.innerHTML = "";
+
+        var bookings = [];
+        try {
+            var raw = localStorage.getItem("sastaSafarBookings");
+            if (raw) bookings = JSON.parse(raw);
+        } catch (e) {
+            bookings = [];
+        }
+
+        // Show confirmed or pending bookings
+        var activeBookings = [];
+        for (var b = 0; b < bookings.length; b++) {
+            var status = (bookings[b].status || "").toLowerCase();
+            if (status === "confirmed" || status === "pending") {
+                activeBookings.push(bookings[b]);
+            }
+        }
+
+        if (activeBookings.length === 0) {
+            // Render sample demo passenger card
+            driverPassengerList.innerHTML =
+                '<div class="passenger-mini-card">' +
+                    '<div class="passenger-mini-header">' +
+                        '<span class="passenger-name-title">Pooja Sharma (Demo Passenger)</span>' +
+                        '<span class="status-tag confirmed">Confirmed</span>' +
+                    '</div>' +
+                    '<p><strong>Route:</strong> Etawah &rarr; Delhi</p>' +
+                    '<p><strong>Seats Reserved:</strong> 1 Seat</p>' +
+                    '<p><strong>Travel Date:</strong> 01 Nov 2026</p>' +
+                    '<p style="color: #666; font-size: 11.5px; margin-top: 6px;"><em>(Sample demonstration record. Live passenger bookings from your Dashboard will appear here.)</em></p>' +
+                '</div>';
+            return;
+        }
+
+        for (var p = 0; p < activeBookings.length; p++) {
+            var book = activeBookings[p];
+            var card = document.createElement("div");
+            card.className = "passenger-mini-card";
+
+            var tagClass = (book.status || "").toLowerCase() === "confirmed" ? "confirmed" : "pending";
+
+            card.innerHTML =
+                '<div class="passenger-mini-header">' +
+                    '<span class="passenger-name-title">' + (book.passengerName || "Passenger") + '</span>' +
+                    '<span class="status-tag ' + tagClass + '">' + (book.status || "Confirmed") + '</span>' +
+                '</div>' +
+                '<p><strong>Booking Ref:</strong> #' + (book.id || "N/A") + '</p>' +
+                '<p><strong>Route:</strong> ' + (book.from || "From") + ' &rarr; ' + (book.to || "To") + '</p>' +
+                '<p><strong>Seats Booked:</strong> ' + (book.seatsRequested || 1) + ' Seat(s)</p>' +
+                '<p><strong>Date & Time:</strong> ' + (book.date || "Date") + ' | ' + (book.time || "Time") + '</p>';
+
+            driverPassengerList.appendChild(card);
+        }
+    }
+
+    renderDriverPassengerList();
+
+
+    /* ----------------------------------------------------------------------
+       9. Safety Concern Reporting (Passenger & Driver Forms)
+       ---------------------------------------------------------------------- */
+    var pReportForm = document.getElementById("passengerReportForm");
+    var pReportCategory = document.getElementById("pReportCategory");
+    var pReportDriver = document.getElementById("pReportDriver");
+    var pReportDescription = document.getElementById("pReportDescription");
+    var pReportMessage = document.getElementById("pReportMessage");
+    var pReportsHistory = document.getElementById("pReportsHistory");
+
+    var dReportForm = document.getElementById("driverReportForm");
+    var dReportCategory = document.getElementById("dReportCategory");
+    var dReportPassenger = document.getElementById("dReportPassenger");
+    var dReportDescription = document.getElementById("dReportDescription");
+    var dReportMessage = document.getElementById("dReportMessage");
+    var dReportsHistory = document.getElementById("dReportsHistory");
+
+    function getSafetyReports() {
+        try {
+            var raw = localStorage.getItem("sastaSafarSafetyReports");
+            if (!raw) return [];
+            var parsed = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (e) {
+            return [];
+        }
+    }
+
+    function saveSafetyReports(reports) {
+        try {
+            localStorage.setItem("sastaSafarSafetyReports", JSON.stringify(reports));
+        } catch (e) {
+            console.error("Error saving safety reports:", e);
+        }
+    }
+
+    function renderSubmittedReports() {
+        var reports = getSafetyReports();
+
+        // Render passenger reports
+        if (pReportsHistory) {
+            var passengerReports = reports.filter(function (r) { return r.type === "Passenger Report"; });
+            if (passengerReports.length === 0) {
+                pReportsHistory.innerHTML = '<p class="empty-state">No safety reports submitted yet.</p>';
+            } else {
+                pReportsHistory.innerHTML = "";
+                for (var i = 0; i < passengerReports.length; i++) {
+                    var rep = passengerReports[i];
+                    var repEl = document.createElement("div");
+                    repEl.className = "report-record-card";
+                    repEl.innerHTML =
+                        '<div class="report-record-header">' +
+                            '<span class="report-category-badge">' + rep.category + '</span>' +
+                            '<span class="report-timestamp">' + rep.timestamp + '</span>' +
+                        '</div>' +
+                        '<p><strong>Reference / Driver:</strong> ' + rep.reference + '</p>' +
+                        '<p><strong>Details:</strong> ' + rep.description + '</p>' +
+                        '<p style="color: #2e7d32; font-size: 11.5px; margin-top: 4px;">✓ Logged in local browser storage (Demo Status: Under Review)</p>';
+                    pReportsHistory.appendChild(repEl);
+                }
+            }
+        }
+
+        // Render driver reports
+        if (dReportsHistory) {
+            var driverReports = reports.filter(function (r) { return r.type === "Driver Report"; });
+            if (driverReports.length === 0) {
+                dReportsHistory.innerHTML = '<p class="empty-state">No driver reports submitted yet.</p>';
+            } else {
+                dReportsHistory.innerHTML = "";
+                for (var j = 0; j < driverReports.length; j++) {
+                    var dRep = driverReports[j];
+                    var dRepEl = document.createElement("div");
+                    dRepEl.className = "report-record-card";
+                    dRepEl.innerHTML =
+                        '<div class="report-record-header">' +
+                            '<span class="report-category-badge">' + dRep.category + '</span>' +
+                            '<span class="report-timestamp">' + dRep.timestamp + '</span>' +
+                        '</div>' +
+                        '<p><strong>Passenger Reference:</strong> ' + dRep.reference + '</p>' +
+                        '<p><strong>Details:</strong> ' + dRep.description + '</p>' +
+                        '<p style="color: #2e7d32; font-size: 11.5px; margin-top: 4px;">✓ Logged in local browser storage (Demo Status: Under Review)</p>';
+                    dReportsHistory.appendChild(dRepEl);
+                }
+            }
+        }
+    }
+
+    // Submit Passenger Report
+    if (pReportForm) {
+        pReportForm.addEventListener("submit", function (e) {
+            e.preventDefault();
+            var cat = pReportCategory.value;
+            var ref = pReportDriver.value.trim();
+            var desc = pReportDescription.value.trim();
+
+            if (!ref || !desc) {
+                pReportMessage.textContent = "Please provide both reference and description.";
+                pReportMessage.className = "feedback-msg error";
+                return;
+            }
+
+            var reportId = "REP-" + Math.floor(100000 + Math.random() * 900000);
+            var newReport = {
+                id: reportId,
+                type: "Passenger Report",
+                category: cat,
+                reference: ref,
+                description: desc,
+                timestamp: new Date().toLocaleString()
+            };
+
+            var allReports = getSafetyReports();
+            allReports.unshift(newReport);
+            saveSafetyReports(allReports);
+
+            pReportMessage.textContent = "Report #" + reportId + " logged successfully in local storage for review.";
+            pReportMessage.className = "feedback-msg success";
+
+            pReportForm.reset();
+            renderSubmittedReports();
+
+            setTimeout(function () {
+                pReportMessage.style.display = "none";
+            }, 3000);
+        });
+    }
+
+    // Submit Driver Report
+    if (dReportForm) {
+        dReportForm.addEventListener("submit", function (e) {
+            e.preventDefault();
+            var cat = dReportCategory.value;
+            var ref = dReportPassenger.value.trim();
+            var desc = dReportDescription.value.trim();
+
+            if (!ref || !desc) {
+                dReportMessage.textContent = "Please provide both reference and description.";
+                dReportMessage.className = "feedback-msg error";
+                return;
+            }
+
+            var reportId = "REP-" + Math.floor(100000 + Math.random() * 900000);
+            var newReport = {
+                id: reportId,
+                type: "Driver Report",
+                category: cat,
+                reference: ref,
+                description: desc,
+                timestamp: new Date().toLocaleString()
+            };
+
+            var allReports = getSafetyReports();
+            allReports.unshift(newReport);
+            saveSafetyReports(allReports);
+
+            dReportMessage.textContent = "Driver report #" + reportId + " recorded in local storage for review.";
+            dReportMessage.className = "feedback-msg success";
+
+            dReportForm.reset();
+            renderSubmittedReports();
+
+            setTimeout(function () {
+                dReportMessage.style.display = "none";
+            }, 3000);
+        });
+    }
+
+    renderSubmittedReports();
+}
+

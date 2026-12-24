@@ -46,6 +46,13 @@
                 <label for="phone">Phone Number</label>
                 <input type="tel" id="phone" placeholder="Enter 10-digit phone number" pattern="[0-9]{10}" maxlength="10" required>
 
+                <!-- Primary Role Selection -->
+                <label for="role">I am primarily a</label>
+                <select id="role" name="role" required>
+                    <option value="passenger" selected>Passenger (Book Rides)</option>
+                    <option value="driver">Driver (Offer Rides)</option>
+                </select>
+
                 <!-- Password -->
                 <label for="password">Password</label>
                 <input type="password" id="password" placeholder="Create a password (min 6 characters)" minlength="6" required>

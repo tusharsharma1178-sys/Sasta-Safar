@@ -95,7 +95,8 @@ label {
 input[type="text"],
 input[type="email"],
 input[type="tel"],
-input[type="password"] {
+input[type="password"],
+select {
     width: 100%;
 
     padding: 12px;
@@ -106,9 +107,11 @@ input[type="password"] {
     border-radius: 5px;
 
     font-size: 15px;
+    background-color: white;
 }
 
-input:focus {
+input:focus,
+select:focus {
     outline: none;
     border-color: #1677ff;
 }
